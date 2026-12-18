@@ -1,6 +1,7 @@
 # Only the build recipe and source are needed in the model image.
 *
 !Dockerfile
+!Dockerfile.jetson
 !src/
 !src/**
 **/.git

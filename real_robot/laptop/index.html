@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniVLA · Husky operator</title>
+<style>
+  :root { color-scheme:dark; font-family:system-ui,sans-serif; background:#10141a; color:#ecf1f7; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; }
+  header { display:flex; gap:1rem; align-items:center; justify-content:space-between; padding:1rem 1.5rem; border-bottom:1px solid #354050; }
+  h1 { margin:0; font-size:1.25rem; }
+  h2 { margin:0 0 .7rem; font-size:1rem; }
+  main { max-width:1500px; margin:auto; padding:1rem; display:grid; grid-template-columns:minmax(360px,1.4fr) minmax(330px,1fr); gap:1rem; }
+  section { background:#19212b; border:1px solid #354050; border-radius:10px; padding:1rem; }
+  .visuals { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  img,canvas { display:block; width:100%; background:#0b1016; border:1px solid #354050; border-radius:6px; }
+  img { aspect-ratio:4/3; object-fit:contain; }
+  canvas { height:310px; }
+  .column { display:grid; gap:1rem; align-content:start; }
+  label { display:block; font-size:.9rem; margin:.65rem 0 .3rem; color:#bdc9d8; }
+  input,select,button { font:inherit; }
+  input,select { width:100%; padding:.55rem; background:#111923; color:inherit; border:1px solid #455568; border-radius:5px; }
+  button { border:1px solid #607793; border-radius:5px; color:white; background:#2b4260; padding:.6rem .8rem; cursor:pointer; }
+  button:hover { background:#365477; }
+  button.danger { background:#85312e; border-color:#b84b46; font-weight:700; }
+  button.danger:hover { background:#a23c37; }
+  button.safe { background:#2c6544; }
+  .buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.8rem; }
+  .buttons button { flex:1; white-space:nowrap; }
+  .pose { display:grid; grid-template-columns:repeat(3,1fr); gap:.5rem; }
+  .pose label { margin-bottom:0; }
+  .muted { color:#aab8c9; font-size:.86rem; }
+  .state { padding:.5rem .7rem; border-radius:5px; background:#273748; }
+  .state.good { background:#275b3d; }
+  .state.bad { background:#684040; }
+  dl { display:grid; grid-template-columns:1fr auto; gap:.4rem; margin:.8rem 0 0; font-size:.9rem; }
+  dt { color:#aab8c9; } dd { margin:0; font-variant-numeric:tabular-nums; }
+  #message { min-height:1.5rem; color:#f1ca73; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  @media (max-width:580px) { .visuals { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><h1>OmniVLA · Husky operator</h1><span id="connection" class="state bad">Jetson disconnected</span></header>
+<main>
+  <div class="column">
+    <section>
+      <h2 id="cameraTitle">Camera</h2>
+      <img id="camera" alt="Waiting for the Husky camera">
+      <p class="muted">Frame received on Jetson: <span id="frame">—</span></p>
+    </section>
+    <section>
+      <h2>Predicted trajectory · robot frame</h2>
+      <canvas id="path" width="680" height="310"></canvas>
+      <p class="muted">Forward is up; left is left. Orange marks the selected waypoint. The pink diamond and arrow show the applied pose goal and its heading. This is a prediction, not a map.</p>
+      <p id="poseGoalReadout" class="muted" hidden></p>
+    </section>
+  </div>
+  <div class="column">
+    <section>
+      <h2>Goal</h2>
+      <label for="mode">Modality</label>
+      <select id="mode">
+        <option value="language">Language</option>
+        <option value="pose">Relative pose</option>
+        <option value="image">Goal image</option>
+        <option value="language_pose">Language + pose</option>
+        <option value="pose_image">Pose + image</option>
+      </select>
+      <div id="languageFields">
+        <label for="instruction">Language instruction</label>
+        <input id="instruction" type="text" placeholder="Move toward the blue trash bin">
+      </div>
+      <div id="poseFields">
+        <div class="pose">
+          <label>Forward (m)<input id="forward" type="number" step="0.1" value="1"></label>
+          <label>Left (m)<input id="left" type="number" step="0.1" value="0"></label>
+          <label>Yaw (deg)<input id="yaw" type="number" step="1" value="0"></label>
+        </div>
+        <p class="muted">Pose is measured from the robot when you press Apply goal and held in the odometry frame.</p>
+      </div>
+      <div id="imageFields">
+        <label for="goalFile">Goal image</label>
+        <input id="goalFile" type="file" accept="image/*">
+        <div class="buttons"><button id="uploadGoal">Upload image</button><button id="captureGoal">Use current frame</button></div>
+        <p class="muted">Goal image saved on Jetson: <span id="hasGoalImage">No</span></p>
+        <img id="goalPreview" alt="Goal image preview" hidden>
+      </div>
+      <div class="buttons"><button id="applyGoal">Apply goal</button></div>
+    </section>
+    <section>
+      <h2>Inference and motion</h2>
+      <p id="reason" class="state">Waiting for status</p>
+      <div class="buttons"><button id="resume">Resume inference</button><button id="pause">Pause inference</button></div>
+      <div class="buttons"><button id="arm" class="safe">Enable motion</button><button id="disarm">Disable motion</button></div>
+      <div class="buttons"><button id="stop" class="danger">STOP ROBOT + INFERENCE</button></div>
+      <p class="muted">The STOP button requests a software stop. Keep the Husky's physical emergency stop accessible during motion tests.</p>
+      <dl>
+        <dt>ROS adapter</dt><dd id="adapter">—</dd>
+        <dt>Motion</dt><dd id="motion">—</dd>
+        <dt>Camera age</dt><dd id="imageAge">—</dd>
+        <dt>Odometry age</dt><dd id="odomAge">—</dd>
+        <dt>Prediction</dt><dd id="prediction">—</dd>
+        <dt>Prediction source image age</dt><dd id="predictionImageAge">—</dd>
+        <dt>Selected waypoint</dt><dd id="selected">—</dd>
+        <dt>Inference time</dt><dd id="inferTime">—</dd>
+        <dt>Command (v, ω)</dt><dd id="command">—</dd>
+      </dl>
+      <p id="message"></p>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let current = null;
+let initial = true;
+let refreshing = false;
+let cameraLoading = false;
+let cameraRequestedSeq = -1;
+let cameraDisplayedSeq = -1;
+let hadGoalImage = false;
+$('camera').addEventListener('load', () => {
+  cameraDisplayedSeq = cameraRequestedSeq;
+  cameraLoading = false;
+});
+$('camera').addEventListener('error', () => { cameraLoading = false; });
+
+function fields() {
+  const mode = $('mode').value;
+  $('languageFields').hidden = !mode.includes('language');
+  $('poseFields').hidden = !mode.includes('pose');
+  $('imageFields').hidden = !mode.includes('image');
+}
+$('mode').addEventListener('change', fields);
+fields();
+
+async function request(path, body = {}) {
+  const isImage = body instanceof Blob;
+  const response = await fetch(path, {
+    method:'POST',
+    headers:{'Content-Type':isImage ? (body.type || 'image/jpeg') : 'application/json'},
+    body:isImage ? body : JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+  return result;
+}
+function action(element, handler) {
+  $(element).addEventListener('click', async () => {
+    try { $('message').textContent = ''; await handler(); await refresh(); }
+    catch (error) { $('message').textContent = error.message; }
+  });
+}
+action('uploadGoal', async () => {
+  const file = $('goalFile').files[0];
+  if (!file) throw new Error('Choose an image first');
+  await request('/api/goal-image', file);
+  hadGoalImage = true;
+  $('goalPreview').src=`/api/goal.jpg?t=${Date.now()}`;
+});
+action('captureGoal', async () => {
+  await request('/api/capture-goal');
+  hadGoalImage = true;
+  $('goalPreview').src=`/api/goal.jpg?t=${Date.now()}`;
+});
+action('applyGoal', () => {
+  const mode = $('mode').value;
+  const goal = {mode, instruction:$('instruction').value};
+  if (mode.includes('pose')) goal.pose = {
+    forward_m:Number($('forward').value), left_m:Number($('left').value), yaw_deg:Number($('yaw').value)
+  };
+  return request('/api/config', goal);
+});
+action('resume', () => request('/api/inference', {paused:false}));
+action('pause', () => request('/api/inference', {paused:true}));
+action('arm', () => request('/api/arm', {enabled:true}));
+action('disarm', () => request('/api/arm', {enabled:false}));
+action('stop', () => request('/api/stop'));
+
+function age(value) { return value == null ? '—' : `${value.toFixed(1)} s`; }
+function relativeGoal(status) {
+  const goal = status.goal_world, odom = status.odom;
+  if (!Array.isArray(goal) || goal.length !== 3 || !odom ||
+      ![...goal, odom.x, odom.y, odom.yaw].every(Number.isFinite) ||
+      !Number.isFinite(status.odom_age_s) || status.odom_age_s >= 2) return null;
+  const dx = goal[0] - odom.x, dy = goal[1] - odom.y;
+  const c = Math.cos(odom.yaw), s = Math.sin(odom.yaw);
+  return {
+    forward_m: c * dx + s * dy,
+    left_m: -s * dx + c * dy,
+    yaw_rad: Math.atan2(Math.sin(goal[2] - odom.yaw), Math.cos(goal[2] - odom.yaw)),
+  };
+}
+function draw(points, goal) {
+  const c = $('path'), ctx = c.getContext('2d'), w = c.width, h = c.height;
+  ctx.clearRect(0,0,w,h); ctx.fillStyle='#0b1016'; ctx.fillRect(0,0,w,h);
+  const positions = [{forward_m:0, left_m:0}, ...points, ...(goal ? [goal] : [])];
+  const forward = positions.map(p => p.forward_m), left = positions.map(p => p.left_m);
+  const forwardMin = Math.min(...forward), forwardMax = Math.max(...forward);
+  const leftMin = Math.min(...left), leftMax = Math.max(...left);
+  const forwardMid = (forwardMin + forwardMax) / 2, leftMid = (leftMin + leftMax) / 2;
+  const forwardSpan = Math.max(0.8, forwardMax - forwardMin) * 1.25;
+  const leftSpan = Math.max(1.2, leftMax - leftMin) * 1.25;
+  const scale = Math.min((h - 70) / forwardSpan, (w - 90) / leftSpan);
+  const xy = p => ({x:w/2 + (leftMid - p.left_m)*scale,
+                    y:h/2 + (forwardMid - p.forward_m)*scale});
+  const origin = xy({forward_m:0, left_m:0});
+  ctx.strokeStyle='#3f5369'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(origin.x,10); ctx.lineTo(origin.x,h-10);
+  ctx.moveTo(10,origin.y); ctx.lineTo(w-10,origin.y); ctx.stroke();
+  ctx.fillStyle='#95a8bb'; ctx.font='14px system-ui';
+  ctx.fillText('forward',Math.min(origin.x+8,w-75),18);
+  ctx.fillText('left',16,Math.max(origin.y-8,20));
+  ctx.fillStyle='#ffffff'; ctx.beginPath(); ctx.arc(origin.x,origin.y,6,0,2*Math.PI); ctx.fill();
+  ctx.fillText('robot',Math.min(origin.x+10,w-43),Math.min(origin.y+18,h-8));
+  if (!points.length) { ctx.fillStyle='#95a8bb'; ctx.fillText('Waiting for prediction',20,40); }
+  if (points.length) {
+    ctx.strokeStyle='#64d4b4'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(origin.x,origin.y);
+    for (const p of points) { const at=xy(p); ctx.lineTo(at.x,at.y); }
+    ctx.stroke();
+  }
+  points.forEach((p,i) => {
+    const at=xy(p); ctx.fillStyle=i===4?'#ffbc62':'#64d4b4';
+    ctx.beginPath(); ctx.arc(at.x,at.y,i===4?7:4,0,2*Math.PI); ctx.fill();
+    if (Number.isFinite(p.heading_x) && Number.isFinite(p.heading_y)) {
+      ctx.strokeStyle=ctx.fillStyle; ctx.lineWidth=1.5; ctx.beginPath();
+      ctx.moveTo(at.x,at.y); ctx.lineTo(at.x-p.heading_y*17,at.y-p.heading_x*17); ctx.stroke();
+    }
+  });
+  if (goal) {
+    const at = xy(goal), size = 9;
+    ctx.fillStyle='#ff70ba'; ctx.beginPath();
+    ctx.moveTo(at.x,at.y-size); ctx.lineTo(at.x+size,at.y);
+    ctx.lineTo(at.x,at.y+size); ctx.lineTo(at.x-size,at.y); ctx.closePath(); ctx.fill();
+    const tip = {x:at.x-Math.sin(goal.yaw_rad)*27,
+                 y:at.y-Math.cos(goal.yaw_rad)*27};
+    ctx.strokeStyle='#ff70ba'; ctx.lineWidth=3; ctx.beginPath();
+    ctx.moveTo(at.x,at.y); ctx.lineTo(tip.x,tip.y); ctx.stroke();
+    const side = {x:-Math.cos(goal.yaw_rad), y:Math.sin(goal.yaw_rad)};
+    ctx.beginPath(); ctx.moveTo(tip.x,tip.y);
+    ctx.lineTo(tip.x+Math.sin(goal.yaw_rad)*8+side.x*5,
+               tip.y+Math.cos(goal.yaw_rad)*8+side.y*5);
+    ctx.moveTo(tip.x,tip.y);
+    ctx.lineTo(tip.x+Math.sin(goal.yaw_rad)*8-side.x*5,
+               tip.y+Math.cos(goal.yaw_rad)*8-side.y*5);
+    ctx.stroke();
+    ctx.fillStyle='#ffb3d9'; ctx.fillText('goal',Math.min(at.x+13,w-42),Math.max(18,at.y-12));
+  }
+}
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const response = await fetch('/api/status', {cache:'no-store'});
+    const status = await response.json();
+    if (!response.ok) throw new Error(status.error || 'Status unavailable');
+    current = status;
+    $('connection').textContent='Jetson connected'; $('connection').className='state good';
+    if (initial) {
+      $('mode').value=status.mode; $('instruction').value=status.instruction || '';
+      fields(); initial=false;
+    }
+    $('reason').textContent=status.reason; $('reason').className='state '+(status.ready?'good':'bad');
+    $('cameraTitle').textContent=status.observation_source === 'offline_replay' ?
+      'Offline replay image · synthetic odometry' : 'Live camera';
+    $('arm').disabled=status.actuation_mode !== 'drive';
+    $('arm').title=status.actuation_mode === 'drive' ? '' : 'Model service is in observation-only mode';
+    $('frame').textContent=status.frame_seq ? `${status.frame_seq} (${status.frame_id || 'frame unknown'})` : '—';
+    $('hasGoalImage').textContent=status.has_goal_image?'Yes':'No';
+    $('goalPreview').hidden=!status.has_goal_image;
+    if (status.has_goal_image && !hadGoalImage) $('goalPreview').src=`/api/goal.jpg?t=${Date.now()}`;
+    hadGoalImage = status.has_goal_image;
+    $('adapter').textContent=status.adapter_age_s != null && status.adapter_age_s < 2 ?
+      `${status.adapter.actuation_enabled ? 'control enabled' : 'observation only'} · ${status.adapter.cmd_subscribers || 0} cmd subscribers` : 'Disconnected';
+    $('motion').textContent=status.motion_allowed?'ACTIVE':status.armed?'Armed, waiting':'Disabled';
+    $('imageAge').textContent=age(status.image_age_s); $('odomAge').textContent=age(status.odom_age_s);
+    $('prediction').textContent=status.prediction_seq ? `#${status.prediction_seq} · ${age(status.prediction_age_s)} old` : '—';
+    $('predictionImageAge').textContent=`${age(status.prediction_image_age_s)} / ${age(status.prediction_image_timeout_s)} limit`;
+    const selected=status.selected_waypoint_m;
+    $('selected').textContent=selected ? `${selected.forward_m.toFixed(2)} m forward, ${selected.left_m.toFixed(2)} m left` : '—';
+    $('inferTime').textContent=age(status.inference_seconds);
+    $('command').textContent=`${Number(status.linear_mps).toFixed(3)} m/s, ${Number(status.angular_rps).toFixed(3)} rad/s`;
+    const goal = relativeGoal(status);
+    $('poseGoalReadout').hidden = !status.goal_world;
+    if (status.goal_world) $('poseGoalReadout').textContent = goal ?
+      `Remaining pose: ${goal.forward_m.toFixed(2)} m forward, ${goal.left_m.toFixed(2)} m left, ${(goal.yaw_rad*180/Math.PI).toFixed(0)}° heading` :
+      'Pose goal set; waiting for fresh odometry to locate it.';
+    draw(status.trajectory_m || [], goal);
+    if (status.frame_seq && status.frame_seq !== cameraDisplayedSeq && !cameraLoading) {
+      cameraLoading = true;
+      cameraRequestedSeq = status.frame_seq;
+      $('camera').src=`/api/image.jpg?t=${Date.now()}`;
+    }
+  } catch (error) {
+    $('connection').textContent='Jetson disconnected'; $('connection').className='state bad';
+    $('reason').textContent=error.message; $('reason').className='state bad';
+  } finally {
+    refreshing = false;
+  }
+}
+// An armed robot disarms if this page or its connection disappears.
+setInterval(() => request('/api/operator-heartbeat').catch(() => {}), 500);
+request('/api/operator-heartbeat').then(refresh).catch(refresh);
+setInterval(refresh,500);
+</script>
+</body>
+</html>

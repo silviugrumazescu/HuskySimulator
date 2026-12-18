@@ -1,0 +1,42 @@
+name: omnivla-husky-real
+services:
+  model:
+    image: omnivla:jetson-jp6
+    runtime: nvidia
+    network_mode: host
+    ipc: host
+    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    environment:
+      HOME: /tmp
+      HF_HOME: /tmp/huggingface
+      PYTHONPATH: /opt/OmniVLA
+      PYTHONUNBUFFERED: "1"
+    working_dir: /opt/OmniVLA
+    volumes:
+      - ../omnivla/models:/models:ro
+      - ./jetson:/app:ro
+    command:
+      - python3
+      - /app/model_service.py
+      - --model-path
+      - /models/omnivla-original
+      - --host
+      - 127.0.0.1
+      - --robot-host
+      - ${MODEL_ROBOT_HOST:-}
+      - --port
+      - "8765"
+      - --actuation-mode
+      - ${MODEL_ACTUATION_MODE:-observe}
+      - --prediction-image-timeout
+      - ${MODEL_PREDICTION_IMAGE_TIMEOUT_S:-3.0}
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/api/status', timeout=2).close()"
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 60s

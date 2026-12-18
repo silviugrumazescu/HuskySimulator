@@ -26,11 +26,11 @@ from typing import Optional, Sequence, Union
 import numpy as np
 from PIL import Image
 
-try:
-    # Works when imported as inference.omnivla_predictor.
+if __package__:
+    # Imported as inference.omnivla_predictor.
     from . import run_omnivla as omni
-except ImportError:
-    # Works when running `python inference/test_*.py` from the repo root.
+else:
+    # Imported directly from the inference directory by a script.
     import run_omnivla as omni
 
 

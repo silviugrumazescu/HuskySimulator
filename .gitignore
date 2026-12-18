@@ -27,6 +27,8 @@ compose.override.yml
 /omnivla/models/
 /omnivla/output/
 /isaac_sim/runtime/
+/real_robot/runtime/
+/real_robot/jetson.env
 /omnivla/src/omnivla-original
 /omnivla/src/omnivla-original-balance
 /omnivla/src/omnivla-finetuned-cast

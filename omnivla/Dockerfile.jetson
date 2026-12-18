@@ -1,0 +1,47 @@
+# Full-model inference environment for AGX Orin on JetPack 6.2.1 / L4T R36.4.4.
+# Orin needs the iGPU variant, which includes CUDA kernels for sm_87.
+# The plain 25.06-py3 image lacks sm_87 and fails on the first GPU operation.
+FROM nvcr.io/nvidia/pytorch:25.06-py3-igpu
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+# The upstream pyproject pulls training-only packages and desktop Torch pins.
+# Install the imports needed by run_omnivla.py while retaining NVIDIA's Torch.
+# prismatic.vla and prismatic.training lazily import their training-only code,
+# keeping TensorFlow and training metrics out of this inference environment.
+# NVIDIA's base image has a global pip constraints file; override it only for
+# these explicit inference dependencies.
+RUN PIP_CONSTRAINT= python3 -m pip install \
+    'numpy==1.26.4' \
+    'accelerate>=0.25.0,<1' \
+    'draccus==0.8.0' \
+    'einops' \
+    'huggingface_hub==0.29.1' \
+    'matplotlib' \
+    'Pillow' \
+    'rich' \
+    'safetensors' \
+    'sentencepiece==0.2.2' \
+    'timm==0.9.10' \
+    'tokenizers==0.19.1' \
+    'utm' \
+    'transformers @ git+https://github.com/moojink/transformers-openvla-oft.git'
+
+WORKDIR /opt/OmniVLA
+COPY src /opt/OmniVLA
+
+# Docker builds have no GPU access, so torch.cuda.get_arch_list() returns []
+# even for a compatible CUDA build. Read the compiled flags directly instead.
+# Runtime loading still needs a real Jetson and downloaded weights.
+RUN python3 -c 'import torch, torchvision; assert torch.version.cuda is not None, "CUDA PyTorch was replaced"; flags = torch._C._cuda_getArchFlags(); assert flags and "sm_87" in flags.split(), flags; from inference.omnivla_predictor import OmniVLAPredictor; print("OmniVLA inference imports OK", torch.__version__, flags)'
+
+# Exercise the entry point from outside the source directory, then import the
+# predictor as it does at runtime. No model weights or GPU are needed here.
+RUN cd /tmp && python3 -c 'import runpy; runpy.run_path("/opt/OmniVLA/inference/infer_once.py"); from inference.omnivla_predictor import OmniVLAPredictor; print("Direct-script imports OK")'
+
+CMD ["python3", "inference/infer_once.py", "--help"]

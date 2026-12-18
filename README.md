@@ -131,6 +131,14 @@ when interpreting results. Trial artifacts go into ignored `isaac_sim/runtime/`.
 The [ablation tables](isaac_sim/ablation-study-tables.md) and
 [CSV template](isaac_sim/ablation-results-template.csv) are included for scoring.
 
+For standalone full-model inference on a Jetson AGX Orin, start with the
+[Jetson first-boot and inference guide](omnivla/JETSON.md). That path does not
+start Isaac Sim or the ROS bridge.
+
+The separate [physical Husky path](real_robot/README.md) provides a Jetson
+model service, an opt-in ROS 2 adapter, and a laptop operator interface. It
+does not use the Isaac simulation containers.
+
 Stop these services without removing containers or data:
 
 ```bash
